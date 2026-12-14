@@ -1,0 +1,3 @@
+-- Add view and like counters to posts
+ALTER TABLE posts ADD COLUMN views INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE posts ADD COLUMN likes INTEGER NOT NULL DEFAULT 0;

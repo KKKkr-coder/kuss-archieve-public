@@ -1,0 +1,10 @@
+{
+  "accountId": "YOUR_CLOUDFLARE_ACCOUNT_ID",
+  "domain": "example.com",
+  "d1DatabaseId": "00000000-0000-0000-0000-000000000000",
+  "d1DatabaseName": "kuss-archive-db",
+  "r2BucketName": "kuss-archive-media",
+  "accessTeamDomain": "your-team.cloudflareaccess.com",
+  "accessAud": "YOUR_CLOUDFLARE_ACCESS_APP_AUD",
+  "adminAllowedEmails": "admin@example.com"
+}
