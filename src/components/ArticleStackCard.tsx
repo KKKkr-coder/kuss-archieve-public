@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { motion } from 'motion/react';
 import type { PostItem, SectionItem } from '../lib/types';
 
@@ -21,7 +21,7 @@ function formatDate(iso: string) {
  * 最前方为完整剪报封面（可选封面图 + 报头栏目标签 + 标题 + 日期 + 导语），
  * 后方两张为带轻微偏移与旋转的真实文章内页预览，悬停时平滑扇形展开。
  */
-export default function ArticleStackCard({
+function ArticleStackCard({
   post,
   section,
   showSectionTag = false,
@@ -151,3 +151,5 @@ export default function ArticleStackCard({
     </button>
   );
 }
+
+export default memo(ArticleStackCard);

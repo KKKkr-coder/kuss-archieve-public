@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import '../styles/paper.css';
 import type { PostItem, SectionItem, SiteSettings } from '../lib/types';
 import { extractDocumentMeta, renderMarkdown } from '../lib/markdown';
 
@@ -39,6 +40,14 @@ export default function ArticleReaderModal({
   const meta = useMemo(() => extractDocumentMeta(post.bodyMarkdown, idPrefix), [post.bodyMarkdown, idPrefix]);
   const hasToc = meta.headings.length >= 2;
 
+  useEffect(() => {
+    const trigger = document.activeElement;
+    scrollRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, []);
+
   // 切换上下篇时滚动回顶部
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
@@ -46,40 +55,57 @@ export default function ArticleReaderModal({
     setTocOpenMobile(false);
   }, [post.id, meta.headings]);
 
-  // 追踪阅读位置高亮当前目录项
+  const progressRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const container = scrollRef.current;
-    if (!container || !hasToc) return;
-
-    const onScroll = () => {
-      const containerTop = container.getBoundingClientRect().top;
-      let current = meta.headings[0]?.id ?? '';
-      for (const h of meta.headings) {
-        const el = document.getElementById(h.id);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top - containerTop <= 96) {
-          current = h.id;
-        }
+    if (!container) return;
+    const headings = hasToc ? meta.headings.map(h => document.getElementById(h.id)) : [];
+    const update = () => {
+      const range = container.scrollHeight - container.clientHeight;
+      const fraction = range > 0 ? Math.min(1, Math.max(0, container.scrollTop / range)) : 0;
+      if (progressRef.current) progressRef.current.style.transform = `scaleX(${fraction})`;
+      if (!headings.length) return;
+      const limit = container.getBoundingClientRect().top + 96;
+      let current = headings[0];
+      for (const heading of headings) {
+        if (!heading) continue;
+        if (heading.getBoundingClientRect().top > limit && fraction < 0.999) break;
+        current = heading;
       }
-      setActiveHeadingId(current);
+      setActiveHeadingId(current?.id ?? '');
     };
-
-    container.addEventListener('scroll', onScroll, { passive: true });
-    return () => container.removeEventListener('scroll', onScroll);
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    if (container.firstElementChild) observer.observe(container.firstElementChild);
+    container.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer.disconnect();
+      container.removeEventListener('scroll', update);
+    };
   }, [hasToc, meta.headings]);
 
-  // 灯箱开启时优先响应 ESC 关闭灯箱
   useEffect(() => {
-    if (!lightbox) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setLightbox(null);
+      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (lightbox || tocOpenMobile) {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          if (lightbox) setLightbox(null);
+          else setTocOpenMobile(false);
+        }
+        return;
       }
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if ((e.target as HTMLElement)?.closest('input, textarea, select, video, audio, [contenteditable]') ||
+          window.getSelection()?.toString()) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const target = e.key === 'ArrowLeft' ? prevPost : nextPost;
+      if (target && !e.repeat) onNavigatePost(target);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [lightbox]);
+  }, [lightbox, tocOpenMobile, prevPost, nextPost, onNavigatePost]);
 
   const renderedBody = useMemo(
     () =>
@@ -133,6 +159,7 @@ export default function ArticleReaderModal({
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
       >
         <header className="reader-bar">
+          <span ref={progressRef} className="reader-progress" aria-hidden />
           <button type="button" className="reader-back" onClick={onClose}>
             <span aria-hidden>←</span> {settings.ui.readerBackLabel}
           </button>
@@ -151,6 +178,7 @@ export default function ArticleReaderModal({
               <button
                 type="button"
                 className="reader-action-btn reader-action-btn--toc"
+                aria-expanded={tocOpenMobile}
                 onClick={() => setTocOpenMobile((v) => !v)}
               >
                 目录
@@ -190,7 +218,7 @@ export default function ArticleReaderModal({
             </aside>
           )}
 
-          <div ref={scrollRef} className="reader-scroll" data-scroll-zone="true">
+          <div ref={scrollRef} tabIndex={-1} className="reader-scroll" data-scroll-zone="true">
             <div className="reader-content">
               <div className="reader-paper-header">
                 <h1 className="reader-title">{post.title}</h1>
@@ -290,7 +318,7 @@ export default function ArticleReaderModal({
                   {prevPost ? (
                     <button
                       type="button"
-                      className="reader-pager__btn is-prev"
+                      className="reader-pager__btn is-prev" aria-keyshortcuts="ArrowLeft"
                       onClick={() => onNavigatePost(prevPost)}
                     >
                       <span className="reader-pager__dir">← 较新一篇</span>
@@ -302,7 +330,7 @@ export default function ArticleReaderModal({
                   {nextPost && (
                     <button
                       type="button"
-                      className="reader-pager__btn is-next"
+                      className="reader-pager__btn is-next" aria-keyshortcuts="ArrowRight"
                       onClick={() => onNavigatePost(nextPost)}
                     >
                       <span className="reader-pager__dir">较早一篇 →</span>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   claimSessionView,
@@ -14,7 +14,8 @@ import ShelfView from './components/ShelfView';
 import IndexView from './components/IndexView';
 import AboutView from './components/AboutView';
 import MagazineModal from './components/MagazineModal';
-import ArticleReaderModal from './components/ArticleReaderModal';
+
+const ArticleReaderModal = lazy(() => import('./components/ArticleReaderModal'));
 
 const PAGES: PageKey[] = ['all', 'index', 'about'];
 const WHEEL_THRESHOLD = 150;
@@ -70,6 +71,7 @@ export default function App() {
   const [direction, setDirection] = useState<number>(1);
   const [openSectionId, setOpenSectionId] = useState<string | null>(null);
   const [openPostId, setOpenPostId] = useState<string | null>(null);
+  const [category, setCategory] = useState('all');
   const [indexQuery, setIndexQuery] = useState('');
   const [likedIds, setLikedIds] = useState<Set<string>>(() => readLikedPostIds());
   const [edgePull, setEdgePull] = useState<{ dir: 1 | -1; progress: number }>({ dir: 1, progress: 0 });
@@ -98,21 +100,6 @@ export default function App() {
         if (matched) {
           setOpenPostId(matched.id);
           document.title = `${matched.title} — ${payload.settings.siteName}`;
-          if (claimSessionView(matched.id)) {
-            recordPostView(matched.id).then((res) => {
-              if (!active || !res) return;
-              setData((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      posts: prev.posts.map((p) =>
-                        p.id === matched.id ? { ...p, views: res.views, likes: res.likes } : p
-                      ),
-                    }
-                  : prev
-              );
-            });
-          }
         }
       }
     });
@@ -123,21 +110,17 @@ export default function App() {
 
   const navigateTo = useCallback(
     (next: PageKey, pushHistory = true) => {
-      setPage((curr) => {
-        if (curr === next) return curr;
-        const currIdx = PAGES.indexOf(curr);
-        const nextIdx = PAGES.indexOf(next);
-        setDirection(nextIdx >= currIdx ? 1 : -1);
-        lockUntilRef.current = performance.now() + TRANSITION_COOLDOWN_MS;
-        accumRef.current = 0;
-        setEdgePull({ dir: 1, progress: 0 });
-        if (pushHistory) {
-          window.history.pushState(null, '', pathForPage(next));
-        }
-        return next;
-      });
+      if (pushHistory && window.location.pathname !== pathForPage(next)) {
+        window.history.pushState(null, '', pathForPage(next));
+      }
+      if (page === next) return;
+      setDirection(PAGES.indexOf(next) > PAGES.indexOf(page) ? 1 : -1);
+      lockUntilRef.current = performance.now() + TRANSITION_COOLDOWN_MS;
+      accumRef.current = 0;
+      setEdgePull({ dir: 1, progress: 0 });
+      setPage(next);
     },
-    []
+    [page]
   );
 
   const patchPostMetrics = useCallback((postId: string, views: number, likes: number) => {
@@ -159,17 +142,17 @@ export default function App() {
       if (data?.settings.siteName) {
         document.title = `${post.title} — ${data.settings.siteName}`;
       }
-      if (claimSessionView(post.id)) {
-        const nextViews = (post.views ?? 0) + 1;
-        const currLikes = post.likes ?? 0;
-        patchPostMetrics(post.id, nextViews, currLikes);
-        recordPostView(post.id).then((res) => {
-          if (res) patchPostMetrics(post.id, res.views, res.likes);
-        });
-      }
     },
-    [data?.settings.siteName, patchPostMetrics]
+    [data?.settings.siteName]
   );
+
+  // 直链、历史导航和站内打开共用同一个会话计数入口。
+  useEffect(() => {
+    if (!openPostId || !claimSessionView(openPostId)) return;
+    recordPostView(openPostId).then(res => {
+      if (res) patchPostMetrics(openPostId, res.views, res.likes);
+    });
+  }, [openPostId, patchPostMetrics]);
 
   const handleClosePost = useCallback(() => {
     setOpenPostId(null);
@@ -254,6 +237,7 @@ export default function App() {
   // 滚轮 / 触控板边界感知纵向切换（防误触：优先内部滚动，到顶/到底继续推过阈值才换页）
   useEffect(() => {
     const resetAccum = () => {
+      if (!accumRef.current) return;
       accumRef.current = 0;
       setEdgePull({ dir: 1, progress: 0 });
     };
@@ -365,7 +349,7 @@ export default function App() {
     return data.sections
       .filter((s) => s.status === 'published')
       .sort((a, b) => a.order - b.order);
-  }, [data]);
+  }, [data?.sections]);
 
   const publishedPosts = useMemo<PostItem[]>(() => {
     if (!data) return [];
@@ -485,6 +469,8 @@ export default function App() {
                   sections={publishedSections}
                   posts={publishedPosts}
                   likedIds={likedIds}
+                  selectedSectionId={category}
+                  onCategoryChange={setCategory}
                   searchQuery={indexQuery}
                   onSearchChange={setIndexQuery}
                   onSelectPost={handleOpenPost}
@@ -526,28 +512,31 @@ export default function App() {
         </AnimatePresence>
 
         {/* 完整文章阅读浮层 */}
-        <AnimatePresence>
-          {openPost && (
-            <ArticleReaderModal
-              post={openPost}
-              section={openPostSection}
-              settings={settings}
-              liked={likedIds.has(openPost.id)}
-              prevPost={prevPost}
-              nextPost={nextPost}
-              onToggleLike={() => handleToggleLike(openPost)}
-              onNavigatePost={(target) => handleOpenPost(target, true)}
-              onSelectTag={(tag) => {
-                setOpenPostId(null);
-                setOpenSectionId(null);
-                setIndexQuery(tag);
-                if (data?.settings.siteName) document.title = data.settings.siteName;
-                navigateTo('index');
-              }}
-              onClose={handleClosePost}
-            />
-          )}
-        </AnimatePresence>
+        <Suspense fallback={<div className="reader-backdrop" role="status" aria-label="载入文章"><span className="reader-loader" /></div>}>
+          <AnimatePresence>
+            {openPost && (
+              <ArticleReaderModal
+                post={openPost}
+                section={openPostSection}
+                settings={settings}
+                liked={likedIds.has(openPost.id)}
+                prevPost={prevPost}
+                nextPost={nextPost}
+                onToggleLike={() => handleToggleLike(openPost)}
+                onNavigatePost={handleOpenPost}
+                onSelectTag={(tag) => {
+                  setOpenPostId(null);
+                  setOpenSectionId(null);
+                  setCategory('all');
+                  setIndexQuery(`#${tag}`);
+                  if (data?.settings.siteName) document.title = data.settings.siteName;
+                  navigateTo('index');
+                }}
+                onClose={handleClosePost}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
       </div>
     </LayoutGroup>
   );

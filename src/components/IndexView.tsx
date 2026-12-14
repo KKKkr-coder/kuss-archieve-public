@@ -7,6 +7,8 @@ type Props = {
   sections: SectionItem[];
   posts: PostItem[];
   likedIds: Set<string>;
+  selectedSectionId: string;
+  onCategoryChange: (id: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSelectPost: (post: PostItem) => void;
@@ -46,53 +48,62 @@ export default function IndexView({
   sections,
   posts,
   likedIds,
+  selectedSectionId,
+  onCategoryChange,
   searchQuery,
   onSearchChange,
   onSelectPost,
   onGoToAbout,
 }: Props) {
-  const [selectedSectionId, setSelectedSectionId] = useState<string>('all');
-
   const sidebarScroll = useAutoHideScroll();
   const gridScroll = useAutoHideScroll();
   const gridRef = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
 
-  const sectionMap = useMemo(() => {
-    const map: Record<string, SectionItem> = {};
-    for (const s of sections) map[s.id] = s;
-    return map;
-  }, [sections]);
+  useEffect(() => {
+    gridRef.current?.scrollTo({ top: 0 });
+  }, [selectedSectionId, searchQuery]);
 
-  const counts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const p of posts) {
-      map[p.sectionId] = (map[p.sectionId] ?? 0) + 1;
-    }
-    return map;
+  useEffect(() => {
+    const focusSearch = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing ||
+          document.querySelector('[aria-modal="true"]') ||
+          (e.target as HTMLElement)?.closest('input, textarea, [contenteditable]')) return;
+      e.preventDefault();
+      input.current?.select();
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+
+  const sectionMap = useMemo(() => new Map(sections.map(s => [s.id, s])), [sections]);
+  // App 已按日期排序，切换栏目无需重新检索。
+  const { entries, tags } = useMemo(() => {
+    const frequency = new Map<string, number>();
+    const entries = posts.map(post => {
+      const labels = post.tags ?? [];
+      for (const tag of labels) frequency.set(tag, (frequency.get(tag) ?? 0) + 1);
+      const text = [post.title, post.excerpt, post.kicker, ...labels].join('\n').toLowerCase();
+      return { post, text };
+    });
+    const tags = [...frequency].sort((a, b) => b[1] - a[1]).slice(0, 6);
+    return { entries, tags };
   }, [posts]);
 
-  const filteredPosts = useMemo(() => {
+  const { matches, counts } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return posts
-      .filter((p) => (selectedSectionId === 'all' ? true : p.sectionId === selectedSectionId))
-      .filter((p) => {
-        if (!q) return true;
-        return (
-          p.title.toLowerCase().includes(q) ||
-          p.excerpt.toLowerCase().includes(q) ||
-          (p.kicker ?? '').toLowerCase().includes(q) ||
-          (p.tags ?? []).some((t) => t.toLowerCase().includes(q))
-        );
-      })
-      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  }, [posts, selectedSectionId, searchQuery]);
-
-  const selectCategory = (id: string) => {
-    setSelectedSectionId(id);
-    if (gridRef.current) {
-      gridRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    const exactTag = q.startsWith('#') && q.length > 1 ? q.slice(1) : '';
+    const counts = new Map<string, number>();
+    const matches: PostItem[] = [];
+    for (const { post, text } of entries) {
+      if (exactTag ? !post.tags?.some(t => t.toLowerCase() === exactTag) : !text.includes(q)) continue;
+      matches.push(post);
+      counts.set(post.sectionId, (counts.get(post.sectionId) ?? 0) + 1);
     }
-  };
+    return { matches, counts };
+  }, [entries, searchQuery]);
+  const filteredPosts = useMemo(() => selectedSectionId === 'all' ? matches :
+    matches.filter(p => p.sectionId === selectedSectionId), [matches, selectedSectionId]);
 
   return (
     <div className="view view--index">
@@ -106,34 +117,23 @@ export default function IndexView({
         >
           <div className="index-sidebar__label">{settings.ui.indexSidebarHeading}</div>
           <ul className="index-cat-list">
-            <li>
-              <button
-                type="button"
-                className={`index-cat-btn ${selectedSectionId === 'all' ? 'is-active' : ''}`}
-                onClick={() => selectCategory('all')}
-              >
-                <span className="index-cat-btn__name">
-                  <i className="index-cat-dot index-cat-dot--all" />
-                  {settings.ui.indexAllLabel}
-                </span>
-                <span className="index-cat-btn__count">{posts.length}</span>
-              </button>
-            </li>
-            {sections.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  className={`index-cat-btn ${selectedSectionId === s.id ? 'is-active' : ''}`}
-                  onClick={() => selectCategory(s.id)}
-                >
-                  <span className="index-cat-btn__name">
-                    <i className="index-cat-dot" style={{ background: s.paper, borderColor: s.accent }} />
-                    {s.title}
-                  </span>
-                  <span className="index-cat-btn__count">{counts[s.id] ?? 0}</span>
-                </button>
-              </li>
-            ))}
+            {[null, ...sections].map(section => {
+              const id = section?.id ?? 'all';
+              const active = selectedSectionId === id;
+              return (
+                <li key={id}>
+                  <button type="button" className={`index-cat-btn ${active ? 'is-active' : ''}`}
+                    aria-pressed={active} onClick={() => onCategoryChange(id)}>
+                    <span className="index-cat-btn__name">
+                      {section ? <i className="index-cat-dot" style={{ background: section.paper, borderColor: section.accent }} />
+                        : <i className="index-cat-dot index-cat-dot--all" />}
+                      {section?.title ?? settings.ui.indexAllLabel}
+                    </span>
+                    <span className="index-cat-btn__count">{section ? counts.get(id) ?? 0 : matches.length}</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </aside>
 
@@ -151,18 +151,28 @@ export default function IndexView({
                 <path d="M13.5 13.5L17.5 17.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
               <input
+                ref={input}
                 type="search"
+                aria-keyshortcuts="/"
+                onKeyDown={e => {
+                  if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (searchQuery) onSearchChange('');
+                    else e.currentTarget.blur();
+                  }
+                }}
                 className="index-search__input"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder={settings.ui.searchPlaceholder}
                 aria-label={settings.ui.searchPlaceholder}
               />
+              {!searchQuery && <kbd aria-hidden>/</kbd>}
               {searchQuery && (
                 <button
                   type="button"
                   className="index-search__clear"
-                  onClick={() => onSearchChange('')}
+                  onClick={() => { onSearchChange(''); input.current?.focus(); }}
                   aria-label="Clear search"
                 >
                   ×
@@ -171,6 +181,19 @@ export default function IndexView({
             </div>
           </header>
 
+          <div className="index-register">
+            <span role="status" aria-label="匹配文章数">
+              <b>{String(filteredPosts.length).padStart(2, '0')}</b> / {String(posts.length).padStart(2, '0')}
+            </span>
+            <div className="index-topics">
+              {tags.map(([tag]) => {
+                const active = searchQuery === `#${tag}`;
+                return <button key={tag} type="button" aria-pressed={active}
+                  onClick={() => onSearchChange(active ? '' : `#${tag}`)}>#{tag}</button>;
+              })}
+            </div>
+          </div>
+
           <div
             ref={gridRef}
             className={`index-grid-scroll auto-scroll ${gridScroll.scrolling ? 'is-scrolling' : ''}`}
@@ -178,14 +201,21 @@ export default function IndexView({
             onScroll={gridScroll.onScroll}
           >
             {filteredPosts.length === 0 ? (
-              <div className="empty-state">{settings.ui.emptyPostsText}</div>
+              <div className="empty-state">
+                {settings.ui.emptyPostsText}
+                {(searchQuery || selectedSectionId !== 'all') && (
+                  <button className="index-reset" onClick={() => { onCategoryChange('all'); onSearchChange(''); }}>
+                    ↺ {settings.ui.indexAllLabel}
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="index-grid">
                 {filteredPosts.map((post) => (
                   <div key={post.id}>
                     <ArticleStackCard
                       post={post}
-                      section={sectionMap[post.sectionId]}
+                      section={sectionMap.get(post.sectionId)}
                       showSectionTag={selectedSectionId === 'all'}
                       liked={likedIds.has(post.id)}
                       onSelect={onSelectPost}
