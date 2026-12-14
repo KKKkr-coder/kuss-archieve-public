@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   claimSessionView,
@@ -16,6 +16,61 @@ import AboutView from './components/AboutView';
 import MagazineModal from './components/MagazineModal';
 
 const ArticleReaderModal = lazy(() => import('./components/ArticleReaderModal'));
+
+type ReaderBoundaryProps = {
+  resetKey: string | null;
+  onClose: () => void;
+  children: ReactNode;
+};
+
+class ReaderErrorBoundary extends Component<ReaderBoundaryProps, { hasError: boolean }> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: ReaderBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    return (
+      <div
+        className="reader-backdrop"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="文章阅读器加载失败"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) this.props.onClose();
+        }}
+      >
+        <div className="reader-error-card">
+          <div className="reader-error-card__eyebrow">READER UNAVAILABLE</div>
+          <h2 className="reader-error-card__title">文章阅读器加载失败</h2>
+          <p className="reader-error-card__desc">
+            网络波动或站点刚刚完成版本更新，刷新页面即可重新载入最新资源。
+          </p>
+          <div className="reader-error-card__actions">
+            <button type="button" className="reader-action-btn" onClick={this.props.onClose}>
+              关闭返回
+            </button>
+            <button
+              type="button"
+              className="reader-like-btn is-liked"
+              onClick={() => window.location.reload()}
+            >
+              刷新页面
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
 
 const PAGES: PageKey[] = ['all', 'index', 'about'];
 const WHEEL_THRESHOLD = 150;
@@ -73,6 +128,7 @@ export default function App() {
   const [openPostId, setOpenPostId] = useState<string | null>(null);
   const [category, setCategory] = useState('all');
   const [indexQuery, setIndexQuery] = useState('');
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
   const [likedIds, setLikedIds] = useState<Set<string>>(() => readLikedPostIds());
   const [edgePull, setEdgePull] = useState<{ dir: 1 | -1; progress: number }>({ dir: 1, progress: 0 });
 
@@ -204,9 +260,10 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [data, navigateTo]);
 
-  // ESC 键与 PageUp/PageDown
+  // ESC 键、全局搜索快捷键（/ 或 Ctrl/Cmd+K）与 PageUp/PageDown
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         if (openPostId) {
           handleClosePost();
@@ -218,8 +275,23 @@ export default function App() {
         }
       }
       if (openPostId || openSectionId) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        navigateTo('index');
+        setSearchFocusTick((n) => n + 1);
+        return;
+      }
+
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('input, textarea, select, [contenteditable]')) return;
+
+      if (e.key === '/' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        navigateTo('index');
+        setSearchFocusTick((n) => n + 1);
+        return;
+      }
 
       const idx = PAGES.indexOf(page);
       if (e.key === 'PageDown' && idx < PAGES.length - 1) {
@@ -473,6 +545,7 @@ export default function App() {
                   onCategoryChange={setCategory}
                   searchQuery={indexQuery}
                   onSearchChange={setIndexQuery}
+                  searchFocusTick={searchFocusTick}
                   onSelectPost={handleOpenPost}
                   onGoToAbout={() => navigateTo('about')}
                 />
@@ -512,31 +585,33 @@ export default function App() {
         </AnimatePresence>
 
         {/* 完整文章阅读浮层 */}
-        <Suspense fallback={<div className="reader-backdrop" role="status" aria-label="载入文章"><span className="reader-loader" /></div>}>
-          <AnimatePresence>
-            {openPost && (
-              <ArticleReaderModal
-                post={openPost}
-                section={openPostSection}
-                settings={settings}
-                liked={likedIds.has(openPost.id)}
-                prevPost={prevPost}
-                nextPost={nextPost}
-                onToggleLike={() => handleToggleLike(openPost)}
-                onNavigatePost={handleOpenPost}
-                onSelectTag={(tag) => {
-                  setOpenPostId(null);
-                  setOpenSectionId(null);
-                  setCategory('all');
-                  setIndexQuery(`#${tag}`);
-                  if (data?.settings.siteName) document.title = data.settings.siteName;
-                  navigateTo('index');
-                }}
-                onClose={handleClosePost}
-              />
-            )}
-          </AnimatePresence>
-        </Suspense>
+        <ReaderErrorBoundary resetKey={openPostId} onClose={handleClosePost}>
+          <Suspense fallback={<div className="reader-backdrop" role="status" aria-label="载入文章"><span className="reader-loader" /></div>}>
+            <AnimatePresence>
+              {openPost && (
+                <ArticleReaderModal
+                  post={openPost}
+                  section={openPostSection}
+                  settings={settings}
+                  liked={likedIds.has(openPost.id)}
+                  prevPost={prevPost}
+                  nextPost={nextPost}
+                  onToggleLike={() => handleToggleLike(openPost)}
+                  onNavigatePost={handleOpenPost}
+                  onSelectTag={(tag) => {
+                    setOpenPostId(null);
+                    setOpenSectionId(null);
+                    setCategory('all');
+                    setIndexQuery(`#${tag}`);
+                    if (data?.settings.siteName) document.title = data.settings.siteName;
+                    navigateTo('index');
+                  }}
+                  onClose={handleClosePost}
+                />
+              )}
+            </AnimatePresence>
+          </Suspense>
+        </ReaderErrorBoundary>
       </div>
     </LayoutGroup>
   );

@@ -11,6 +11,7 @@ type Props = {
   onCategoryChange: (id: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  searchFocusTick?: number;
   onSelectPost: (post: PostItem) => void;
   onGoToAbout: () => void;
 };
@@ -52,6 +53,7 @@ export default function IndexView({
   onCategoryChange,
   searchQuery,
   onSearchChange,
+  searchFocusTick = 0,
   onSelectPost,
   onGoToAbout,
 }: Props) {
@@ -65,16 +67,13 @@ export default function IndexView({
   }, [selectedSectionId, searchQuery]);
 
   useEffect(() => {
-    const focusSearch = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing ||
-          document.querySelector('[aria-modal="true"]') ||
-          (e.target as HTMLElement)?.closest('input, textarea, [contenteditable]')) return;
-      e.preventDefault();
+    if (searchFocusTick <= 0) return;
+    const raf = window.requestAnimationFrame(() => {
+      input.current?.focus({ preventScroll: true });
       input.current?.select();
-    };
-    window.addEventListener('keydown', focusSearch);
-    return () => window.removeEventListener('keydown', focusSearch);
-  }, []);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [searchFocusTick]);
 
   const sectionMap = useMemo(() => new Map(sections.map(s => [s.id, s])), [sections]);
   // App 已按日期排序，切换栏目无需重新检索。
@@ -153,7 +152,7 @@ export default function IndexView({
               <input
                 ref={input}
                 type="search"
-                aria-keyshortcuts="/"
+                aria-keyshortcuts="/ Control+K Meta+K"
                 onKeyDown={e => {
                   if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
                     e.preventDefault();

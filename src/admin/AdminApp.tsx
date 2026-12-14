@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PostItem, SectionItem, SiteSettings } from '../lib/types';
 import { adminApi, type MediaItem } from './adminApi';
 import PostsTab from './PostsTab';
@@ -23,6 +23,8 @@ export default function AdminApp() {
   const [error, setError] = useState<string | null>(null);
   const [adminEmail, setAdminEmail] = useState('');
   const [settings, setSettings] = useState<SiteSettings | null>(null);
+  const [savedSettingsSnap, setSavedSettingsSnap] = useState<string>('');
+  const [postsDirty, setPostsDirty] = useState(false);
   const [sections, setSections] = useState<SectionItem[]>([]);
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
@@ -36,11 +38,23 @@ export default function AdminApp() {
     }, 3200);
   }, []);
 
+  const isSettingsDirty = useMemo(
+    () => Boolean(settings && savedSettingsSnap && JSON.stringify(settings) !== savedSettingsSnap),
+    [settings, savedSettingsSnap]
+  );
+
+  const isSettingsDirtyRef = useRef(isSettingsDirty);
+  isSettingsDirtyRef.current = isSettingsDirty;
+
   const refresh = useCallback(async () => {
     try {
       const data = await adminApi.bootstrap();
       setAdminEmail(data.adminEmail);
-      setSettings(data.settings);
+      // 若站点设置当前有未保存修改，避免保存文章后的刷新覆盖本地编辑内容
+      if (!isSettingsDirtyRef.current) {
+        setSettings(data.settings);
+      }
+      setSavedSettingsSnap(JSON.stringify(data.settings));
       setSections(data.sections);
       setPosts(data.posts);
       setMedia(data.media);
@@ -56,18 +70,46 @@ export default function AdminApp() {
     refresh();
   }, [refresh]);
 
-  const handleSaveSettings = async () => {
-    if (!settings) return;
+  const hasUnsavedChanges = postsDirty || isSettingsDirty;
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedChanges]);
+
+  const handleSaveSettings = useCallback(async () => {
+    if (!settings || savingSettings) return;
     setSavingSettings(true);
     try {
       await adminApi.saveSettings(settings);
+      setSavedSettingsSnap(JSON.stringify(settings));
       notify('站点设置已保存并同步至线上');
     } catch (err) {
       notify(err instanceof Error ? err.message : '保存失败', true);
     } finally {
       setSavingSettings(false);
     }
-  };
+  }, [settings, savingSettings, notify]);
+
+  const saveSettingsRef = useRef(handleSaveSettings);
+  saveSettingsRef.current = handleSaveSettings;
+
+  useEffect(() => {
+    if (tab !== 'appearance' && tab !== 'about') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveSettingsRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tab]);
 
   const handleMediaUploaded = (item: MediaItem) => {
     setMedia((prev) => [item, ...prev]);
@@ -99,16 +141,22 @@ export default function AdminApp() {
         </div>
 
         <nav className="admin-tabs" aria-label="Admin tabs">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              className={`admin-tab ${tab === t.key ? 'is-active' : ''}`}
-              onClick={() => setTab(t.key)}
-            >
-              {t.label}
-            </button>
-          ))}
+          {TABS.map((t) => {
+            const tabDirty =
+              (t.key === 'posts' && postsDirty) ||
+              ((t.key === 'appearance' || t.key === 'about') && isSettingsDirty);
+            return (
+              <button
+                key={t.key}
+                type="button"
+                className={`admin-tab ${tab === t.key ? 'is-active' : ''}`}
+                onClick={() => setTab(t.key)}
+              >
+                {t.label}
+                {tabDirty && <span className="admin-tab__dot" aria-label="有未保存更改" />}
+              </button>
+            );
+          })}
         </nav>
 
         <div className="admin-topbar__right">
@@ -130,6 +178,7 @@ export default function AdminApp() {
             onRefresh={refresh}
             onMediaUploaded={handleMediaUploaded}
             onNotify={notify}
+            onDirtyChange={setPostsDirty}
           />
         )}
 

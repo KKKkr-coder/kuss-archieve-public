@@ -56,7 +56,10 @@ export default defineConfig({
     assets: {
       htmlHandling: 'none',
       notFoundHandling: 'single-page-application',
-      runWorkerFirst: ['/api/*', '/media/*', '/index', '/admin', '/admin/*', '/admin.html'],
+      runWorkerFirst: [
+        '/api/*', '/media/*', '/index', '/rss.xml', '/sitemap.xml', '/post/*',
+        '/admin', '/admin/*', '/admin.html',
+      ],
     },
     env: {
       DB: bindings.d1({

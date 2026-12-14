@@ -52,6 +52,149 @@ app.use('*', async (c, next) => {
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
 });
 
+const publishedPosts = `FROM posts p
+  INNER JOIN sections s ON s.id = p.section_id
+  WHERE p.status = 'published' AND s.status = 'published'`;
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
+function postUrl(origin: string, slug: string): string {
+  return `${origin}/post/${encodeURIComponent(slug)}`;
+}
+
+function xmlResponse(type: string, body: string) {
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`, {
+    headers: {
+      'Content-Type': `${type}; charset=utf-8`,
+      'Cache-Control': 'public, max-age=300',
+    },
+  });
+}
+
+app.get('/rss.xml', async (c) => {
+  const { origin } = new URL(c.req.url);
+  const [settings, posts] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT data FROM site_settings WHERE id = 1'),
+    c.env.DB.prepare(`SELECT p.slug, p.title, p.excerpt, p.date ${publishedPosts}
+      ORDER BY p.date DESC, p.created_at DESC LIMIT 50`),
+  ]);
+  const data = (settings.results[0] as SettingsRow | undefined)?.data;
+  if (!data) return c.text('Site settings not initialized', 503);
+  const { siteName, siteDescription } = JSON.parse(data) as SiteSettings;
+  const items = (posts.results as Pick<PostRow, 'slug' | 'title' | 'excerpt' | 'date'>[]).map((post) => {
+    const link = escapeXml(postUrl(origin, post.slug));
+    const date = new Date(post.date);
+    return `<item>
+      <title>${escapeXml(post.title)}</title>
+      <link>${link}</link>
+      <guid isPermaLink="true">${link}</guid>
+      <description>${escapeXml(post.excerpt)}</description>
+      ${Number.isFinite(date.getTime()) ? `<pubDate>${date.toUTCString()}</pubDate>` : ''}
+    </item>`;
+  });
+  return xmlResponse('application/rss+xml', `<rss version="2.0"><channel>
+    <title>${escapeXml(siteName)}</title>
+    <link>${escapeXml(origin)}/</link>
+    <description>${escapeXml(siteDescription)}</description>
+    ${items.join('\n')}
+  </channel></rss>`);
+});
+
+app.get('/sitemap.xml', async (c) => {
+  const { origin } = new URL(c.req.url);
+  const { results } = await c.env.DB.prepare(`SELECT p.slug, p.date ${publishedPosts} ORDER BY p.slug`)
+    .all<Pick<PostRow, 'slug' | 'date'>>();
+  const urls = ['/', '/index', '/about'].map((path) => `<url><loc>${escapeXml(origin + path)}</loc></url>`);
+  for (const post of results) {
+    const loc = escapeXml(postUrl(origin, post.slug));
+    const date = new Date(post.date);
+    const lastmod = Number.isFinite(date.getTime()) ? `<lastmod>${date.toISOString().slice(0, 10)}</lastmod>` : '';
+    urls.push(`<url><loc>${loc}</loc>${lastmod}</url>`);
+  }
+  return xmlResponse('application/xml', `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    ${urls.join('\n')}
+  </urlset>`);
+});
+
+function readPostSlug(pathname: string): string | null {
+  // Decode the raw segment once. Hono may tolerate malformed percent escapes.
+  const segment = /^\/post\/([^/]+)\/?$/.exec(pathname)?.[1];
+  if (!segment) return null;
+  try {
+    const slug = decodeURIComponent(segment);
+    return /[/\\\x00-\x1f]/.test(slug) ? null : slug;
+  } catch {
+    return null;
+  }
+}
+
+function coverUrl(origin: string, cover: string | null): string | null {
+  if (!cover || !URL.canParse(cover, origin)) return null;
+  const url = new URL(cover, origin);
+  return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+}
+
+app.get('/post/*', async (c) => {
+  const { origin, pathname } = new URL(c.req.url);
+  const slug = readPostSlug(pathname);
+  const post = slug
+    ? await c.env.DB.prepare(`SELECT p.title, p.excerpt, p.cover_image_url ${publishedPosts}
+        AND p.slug = ? LIMIT 1`)
+        .bind(slug)
+        .first<Pick<PostRow, 'title' | 'excerpt' | 'cover_image_url'>>()
+    : null;
+  const page = await c.env.ASSETS.fetch(new Request(`${origin}/index.html`));
+  if (!page.ok) return page;
+
+  const headers = new Headers(page.headers);
+  headers.delete('ETag');
+  headers.delete('Last-Modified');
+  headers.delete('Content-Length');
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  headers.set('Cache-Control', 'no-cache');
+  const rewriter = new HTMLRewriter();
+  if (!post || !slug) {
+    headers.set('X-Robots-Tag', 'noindex');
+    rewriter.on('head', {
+      element(head) {
+        head.append('<meta name="robots" content="noindex">', { html: true });
+      },
+    });
+    return rewriter.transform(new Response(page.body, { status: 404, headers }));
+  }
+
+  const title = escapeXml(post.title);
+  const description = escapeXml(post.excerpt || post.title);
+  const canonical = escapeXml(postUrl(origin, slug));
+  const image = coverUrl(origin, post.cover_image_url);
+  return rewriter
+    .on('title', { element(el) { el.setInnerContent(post.title); } })
+    .on('meta[name="description"], link[rel="canonical"]', { element(el) { el.remove(); } })
+    .on('head', {
+      element(head) {
+        head.append(`
+        <meta name="description" content="${description}">
+        <link rel="canonical" href="${canonical}">
+        <meta property="og:title" content="${title}">
+        <meta property="og:description" content="${description}">
+        <meta property="og:type" content="article">
+        <meta property="og:url" content="${canonical}">
+        ${image ? `<meta property="og:image" content="${escapeXml(image)}">` : ''}
+        <meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">
+        `, { html: true });
+      },
+    })
+    .transform(new Response(page.body, { headers }));
+});
+
 // 健康检查
 app.get('/api/public/health', async (c) => {
   try {
@@ -84,9 +227,7 @@ app.get('/api/public/archive', async (c) => {
         `SELECT p.id, p.slug, p.section_id, p.title, p.kicker, p.date, p.excerpt,
                 p.cover_image_url, p.preview_page_1, p.preview_page_2, p.body_markdown,
                 p.tags, p.views, p.likes, p.status
-         FROM posts p
-         INNER JOIN sections s ON s.id = p.section_id
-         WHERE p.status = 'published' AND s.status = 'published'
+         ${publishedPosts}
          ORDER BY p.date DESC, p.created_at DESC`
       ),
     ]);

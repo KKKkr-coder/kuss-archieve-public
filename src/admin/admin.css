@@ -70,6 +70,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
   flex-wrap: wrap;
 }
 .admin-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 0;
   background: transparent;
   padding: 7px 13px;
@@ -82,6 +86,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .admin-tab:hover { background: rgba(30, 28, 26, 0.05); color: var(--ink); }
 .admin-tab.is-active { background: var(--cobalt); color: #FAF6EE; }
+.admin-tab__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #D97706;
+  flex: none;
+}
+.admin-tab.is-active .admin-tab__dot {
+  background: #FDE68A;
+}
 
 .admin-topbar__right {
   display: flex;
@@ -281,6 +295,32 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .editor-bar h2 { margin: 0; font-size: 19px; }
 .editor-bar__desc { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+.editor-dirty-hint {
+  color: #B45309;
+  font-weight: 600;
+}
+.draft-recovery-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(180, 83, 9, 0.28);
+  background: rgba(245, 158, 11, 0.1);
+}
+.draft-recovery-banner__text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #8A4007;
+}
+.draft-recovery-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .editor-bar__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- 图片上传字段 ---------- */

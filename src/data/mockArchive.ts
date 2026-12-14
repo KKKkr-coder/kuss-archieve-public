@@ -70,7 +70,7 @@ export const MOCK_ARCHIVE: ArchivePayload = {
       socials: [
         { label: 'GitHub', handle: '@kuss', url: 'https://github.com' },
         { label: 'X / Twitter', handle: '@kuss_archive', url: 'https://x.com' },
-        { label: 'RSS', handle: '即将开放', url: '#rss' },
+        { label: 'RSS', handle: '/rss.xml', url: '/rss.xml' },
       ],
       contactTitle: 'CONTACT',
       contactEmail: 'hello@example.com',

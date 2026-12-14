@@ -17,7 +17,20 @@ type Props = {
   onClose: () => void;
 };
 
-/** 完整论文级阅读视图：目录大纲、字数/阅读时长、图片灯箱、分享直链、标签跳转、点赞与上下篇切换 */
+const READER_FONT_KEY = 'kuss_archive_reader_font_v1';
+type ReaderFontSize = 'sm' | 'md' | 'lg';
+
+function readReaderFontSize(): ReaderFontSize {
+  try {
+    const raw = window.localStorage.getItem(READER_FONT_KEY);
+    if (raw === 'sm' || raw === 'md' || raw === 'lg') return raw;
+  } catch {
+    // 忽略本地存储受限环境
+  }
+  return 'md';
+}
+
+/** 完整论文级阅读视图：目录大纲、字数/阅读时长、字号切换、图片灯箱、分享直链、标签跳转、点赞与上下篇切换 */
 export default function ArticleReaderModal({
   post,
   section,
@@ -35,6 +48,16 @@ export default function ArticleReaderModal({
   const [copiedLink, setCopiedLink] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
   const [tocOpenMobile, setTocOpenMobile] = useState(false);
+  const [fontSize, setFontSize] = useState<ReaderFontSize>(() => readReaderFontSize());
+
+  const handleFontSize = (next: ReaderFontSize) => {
+    setFontSize(next);
+    try {
+      window.localStorage.setItem(READER_FONT_KEY, next);
+    } catch {
+      // 忽略本地存储受限环境
+    }
+  };
 
   const idPrefix = `post-${post.id}-`;
   const meta = useMemo(() => extractDocumentMeta(post.bodyMarkdown, idPrefix), [post.bodyMarkdown, idPrefix]);
@@ -174,6 +197,27 @@ export default function ArticleReaderModal({
           </div>
 
           <div className="reader-bar__actions">
+            <div className="reader-font-group" role="group" aria-label="正文字号">
+              {(
+                [
+                  ['sm', 'A−', '较小字号'],
+                  ['md', 'A', '标准字号'],
+                  ['lg', 'A+', '较大字号'],
+                ] as const
+              ).map(([size, label, title]) => (
+                <button
+                  key={size}
+                  type="button"
+                  className={`reader-font-btn ${fontSize === size ? 'is-active' : ''}`}
+                  aria-pressed={fontSize === size}
+                  aria-label={title}
+                  title={title}
+                  onClick={() => handleFontSize(size)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             {hasToc && (
               <button
                 type="button"
@@ -219,7 +263,7 @@ export default function ArticleReaderModal({
           )}
 
           <div ref={scrollRef} tabIndex={-1} className="reader-scroll" data-scroll-zone="true">
-            <div className="reader-content">
+            <div className="reader-content" data-font-size={fontSize}>
               <div className="reader-paper-header">
                 <h1 className="reader-title">{post.title}</h1>
                 <div className="reader-submeta">
