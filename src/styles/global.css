@@ -142,10 +142,10 @@ a { color: inherit; }
 .edge-progress.is-bottom { bottom: 0; }
 .edge-progress.is-top { top: 0; }
 
-/* 底部翻页微提示（避开右下角像素小龙） */
+/* 底部翻页微提示 */
 .scroll-cue {
   position: absolute;
-  right: max(4vw, calc(max(12px, env(safe-area-inset-right)) + 160px));
+  right: 4vw;
   bottom: clamp(24px, 5.2vh, 52px);
   z-index: 6;
   display: inline-flex;
@@ -161,17 +161,6 @@ a { color: inherit; }
   text-transform: uppercase;
   color: var(--muted);
   transition: color 0.2s ease, transform 0.2s ease;
-}
-/* 打开杂志展台、文章阅读器或灯箱时隐藏右下角小龙，避免穿过隔离层遮挡阅读 */
-body:has(.mag-modal-backdrop, .reader-backdrop, .paper-lightbox) kuss-dragon {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-@media (max-width: 700px), (max-height: 520px) {
-  .scroll-cue:not(.scroll-cue--inline) {
-    right: max(4vw, calc(max(12px, env(safe-area-inset-right)) + 88px));
-  }
 }
 .scroll-cue:hover { color: var(--cobalt); transform: translateY(1px); }
 .scroll-cue--inline {
@@ -1136,14 +1125,8 @@ body:has(.mag-modal-backdrop, .reader-backdrop, .paper-lightbox) kuss-dragon {
 }
 .index-bottom-cue {
   margin-top: 34px;
-  padding-right: 160px;
   display: flex;
   justify-content: flex-end;
-}
-@media (max-width: 700px), (max-height: 520px) {
-  .index-bottom-cue {
-    padding-right: 88px;
-  }
 }
 
 .empty-state {
